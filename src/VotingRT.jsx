@@ -1,5 +1,17 @@
 import { useEffect, useState } from "react";
 
+const KUNCI = "voting-rt";
+
+function muatData() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KUNCI));
+    if (d && Array.isArray(d.calon)) return d;
+  } catch {
+    // data rusak atau localStorage diblokir: mulai dari kosong
+  }
+  return { calon: [], selesai: false };
+}
+
 const css = `
 .vrt{--bg:#eef3ef;--card:#fff;--ink:#16302a;--muted:#5c736c;--green:#17694f;--red:#c8382e;
   min-height:100vh;background:var(--bg);color:var(--ink);padding:24px 16px;
@@ -30,56 +42,63 @@ const css = `
 `;
 
 export default function VotingRT() {
-  const [{ calon, selesai }, setData] = useState({ calon: [], selesai: false });
+  const [{ calon, selesai }, setData] = useState(muatData);
   const [nama, setNama] = useState("");
   const [pesan, setPesan] = useState("");
   const [yakin, setYakin] = useState("");
 
-  const panggil = async (url, method = "GET", isi) => {
+  // Sinkron kalau data diubah dari tab lain di browser yang sama
+  useEffect(() => {
+    const sinkron = (e) => {
+      if (e.key === KUNCI || e.key === null) setData(muatData());
+    };
+    window.addEventListener("storage", sinkron);
+    return () => window.removeEventListener("storage", sinkron);
+  }, []);
+
+  const simpan = (baru, pesanSukses = "") => {
+    setData(baru);
     try {
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: isi && JSON.stringify(isi),
-      });
-      const hasil = await res.json();
-      if (!res.ok) {
-        setPesan(hasil.pesan);
-        return false;
-      }
-      setData(hasil);
-      return true;
+      localStorage.setItem(KUNCI, JSON.stringify(baru));
+      setPesan(pesanSukses);
     } catch {
-      setPesan("Server tidak bisa dihubungi. Pastikan server.js sudah jalan.");
-      return false;
+      setPesan("Data tidak bisa disimpan di browser ini, akan hilang saat di-refresh.");
     }
   };
-
-  useEffect(() => {
-    panggil("/api/data");
-    const timer = setInterval(() => panggil("/api/data"), 3000);
-    return () => clearInterval(timer);
-  }, []);
 
   const total = calon.reduce((jumlah, c) => jumlah + c.suara, 0);
   const tertinggi = Math.max(0, ...calon.map((c) => c.suara));
   const pemenang = calon.filter((c) => c.suara === tertinggi);
 
-  const tambahCalon = async (e) => {
+  const tambahCalon = (e) => {
     e.preventDefault();
-    if (await panggil("/api/calon", "POST", { nama })) {
-      setNama("");
-      setPesan("");
+    const teks = nama.trim();
+    if (!teks) return setPesan("Isi nama calon dulu.");
+    if (calon.some((c) => c.nama.toLowerCase() === teks.toLowerCase()))
+      return setPesan("Nama calon itu sudah ada.");
+    simpan({ calon: [...calon, { id: Date.now(), nama: teks, suara: 0 }], selesai });
+    setNama("");
+  };
+
+  const pilih = (dipilih) =>
+    simpan(
+      {
+        calon: calon.map((c) => (c.id === dipilih.id ? { ...c, suara: c.suara + 1 } : c)),
+        selesai,
+      },
+      `Suara untuk ${dipilih.nama} masuk.`
+    );
+
+  const hapus = (id) => simpan({ calon: calon.filter((c) => c.id !== id), selesai });
+
+  const jalankan = () => {
+    if (yakin === "reset") {
+      simpan({ calon: calon.map((c) => ({ ...c, suara: 0 })), selesai: false });
+    } else if (total === 0) {
+      setPesan("Belum ada suara masuk.");
+    } else {
+      simpan({ calon, selesai: true });
     }
-  };
-
-  const pilih = async (c) => {
-    if (await panggil(`/api/pilih/${c.id}`, "POST"))
-      setPesan(`Suara untuk ${c.nama} masuk.`);
-  };
-
-  const jalankan = async () => {
-    if (await panggil(`/api/${yakin}`, "POST")) setPesan("");
     setYakin("");
   };
 
@@ -143,7 +162,7 @@ export default function VotingRT() {
                     <div className="baris">
                       <span>{c.suara} suara ({persen}%)</span>
                       {!selesai && (
-                        <button className="link" onClick={() => panggil(`/api/calon/${c.id}`, "DELETE")}>
+                        <button className="link" onClick={() => hapus(c.id)}>
                           Hapus
                         </button>
                       )}
